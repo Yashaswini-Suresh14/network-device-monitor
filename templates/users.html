@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"><title>Manage Users</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="auth-page">
+    <div class="auth-card glass">
+      <h2>Manage Users (Admin)</h2>
+
+      <form method="post" action="/users">
+        <div class="field"><label>Name</label><input name="name" placeholder="Full name"></div>
+        <div class="field"><label>Email</label><input name="email" type="email" required></div>
+        <div class="field"><label>Password</label><input name="password" type="password" required></div>
+        <div class="field"><label>Role</label>
+          <select name="role">
+            <option value="viewer">Viewer</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <button class="btn primary wide" type="submit">Create user</button>
+      </form>
+
+      <h3>Existing Users</h3>
+      <table>
+        <tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th></tr>
+        {% for u in users %}
+          <tr><td>{{ u['id'] }}</td><td>{{ u['name'] }}</td><td>{{ u['email'] }}</td><td>{{ u['role'] }}</td></tr>
+        {% endfor %}
+      </table>
+
+      <p><a href="/">Back to dashboard</a></p>
+    </div>
+  </div>
+</body>
+</html>

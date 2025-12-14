@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Network Device Monitor — Glass Dashboard</title>
+
+  <!-- FontAwesome icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="bg-gradient"></div>
+
+  <div class="app">
+    <header class="topbar glass">
+      <div class="brand">
+        <i class="fa-solid fa-network-wired"></i>
+        <span>Network Monitor</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="themeToggle" class="icon-btn" title="Toggle theme" type="button">
+          <i class="fa-solid fa-moon"></i>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="left glass card">
+        <h2>Quick Check</h2>
+        <div class="input-row">
+          <input id="quickIp" placeholder="Enter IP (e.g., 8.8.8.8)" aria-label="IP address"/>
+          <button class="btn primary animated" id="quickCheckBtn" type="button"><i class="fa-solid fa-paper-plane"></i> Check</button>
+        </div>
+        <div id="quickResult" class="result-box" aria-live="polite"></div>
+
+        <hr/>
+
+        <h3>Live Status</h3>
+        <canvas id="liveChart" height="140" aria-hidden="false"></canvas>
+      </section>
+
+      <section class="right">
+        <div class="card glass devices-card">
+          <div class="card-header">
+            <h3>Devices</h3>
+            <button id="addDeviceBtn" class="btn small" type="button"><i class="fa-solid fa-plus"></i> Add</button>
+          </div>
+
+          <div class="devices-list" id="devicesList" role="list">
+            <!-- filled by JS -->
+          </div>
+        </div>
+
+        <div class="card glass history-card">
+          <div class="card-header">
+            <h3>Recent Checks</h3>
+            <button id="refreshHistory" class="btn small" type="button"><i class="fa-solid fa-arrows-rotate"></i></button>
+          </div>
+          <div id="historyBox" class="history-box" role="log" aria-live="polite">
+            <!-- filled by JS -->
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer glass">
+      <small>Made with ❤️ — Glassmorphism Dashboard</small>
+    </footer>
+  </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  /* ---------- helpers ---------- */
+  const $ = q => document.querySelector(q);
+
+  function toast(text, kind="info") {
+    const el = document.createElement("div");
+    el.className = "toast " + kind;
+    el.innerText = text;
+    document.body.appendChild(el);
+    setTimeout(()=> el.classList.add("visible"), 50);
+    setTimeout(()=> el.remove(), 2800);
+  }
+
+  function escapeHtml(s){ return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+  function escapeJs(s){ return String(s).replaceAll("'", "\\'").replaceAll('"','\\"'); }
+
+  /* ---------- theme toggle ---------- */
+  const themeToggle = $("#themeToggle");
+  const savedTheme = localStorage.getItem("theme") || "light";
+  setTheme(savedTheme);
+  themeToggle.addEventListener("click", ()=>{
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    const next = cur === "light" ? "dark" : "light";
+    setTheme(next);
+    localStorage.setItem("theme", next);
+  });
+  function setTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+    themeToggle.innerHTML = t === "light" ? '<i class="fa-solid fa-moon"></i>' : '<i class="fa-solid fa-sun"></i>';
+  }
+
+  /* ---------- fetch & UI ---------- */
+  async function fetchDevices() {
+    try{
+      const res = await fetch("/api/devices");
+      if (!res.ok) throw new Error("Failed to load devices");
+      const data = await res.json();
+      renderDevices(data);
+    } catch(err){
+      console.error(err);
+      toast("Could not load devices", "error");
+    }
+  }
+  function renderDevices(devs) {
+    const box = document.getElementById("devicesList"); box.innerHTML = "";
+    if (!devs || !devs.length) { box.innerHTML = '<p class="muted">No devices. Add one.</p>'; return; }
+    devs.forEach(d => {
+      const row = document.createElement("div");
+      row.className = "device-row";
+      row.innerHTML = `
+        <div class="info" role="listitem">
+          <div class="name">${escapeHtml(d.name || "Unnamed")}</div>
+          <div class="ip">${escapeHtml(d.ip)}</div>
+        </div>
+        <div class="actions">
+          <button class="btn tiny" type="button" onclick="pingDevice(${d.id}, '${d.ip}')"><i class="fa-solid fa-bolt"></i></button>
+          <button class="btn tiny" type="button" onclick="editDevice(${d.id}, '${escapeJs(d.name||"")}','${escapeJs(d.ip)}')"><i class="fa-solid fa-pen-to-square"></i></button>
+          <button class="btn tiny danger" type="button" onclick="deleteDevice(${d.id})"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      `;
+      box.appendChild(row);
+    });
+  }
+
+  /* expose some functions to global so inline onclick works */
+  window.pingDevice = async (deviceId, ip) => {
+    try {
+      const res = await fetch("/api/check", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({device_id: deviceId, ip})
+      });
+      const j = await res.json();
+      toast(`${j.ip} → ${j.status}`);
+      fetchHistory(); updateStats(); renderQuickResult(j.ip, j.status);
+    } catch(e){
+      console.error(e); toast("Ping failed", "error");
+    }
+  };
+
+  /* ---------- device CRUD ---------- */
+  $("#addDeviceBtn").addEventListener("click", async ()=>{
+    const name = prompt("Device name (optional):") || "";
+    const ip = prompt("IP address (required):");
+    if (!ip) return toast("IP is required", "error");
+    try{
+      const res = await fetch("/api/devices", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({name, ip})
+      });
+      if (!res.ok) throw new Error("Add failed");
+      toast("Device added");
+      fetchDevices(); fetchHistory(); updateStats();
+    } catch(e){
+      console.error(e); toast("Failed to add device", "error");
+    }
+  });
+
+  window.editDevice = async (id, name, ip) => {
+    const newName = prompt("Edit name:", name) || "";
+    const newIp = prompt("Edit IP:", ip);
+    if (!newIp) return;
+    try{
+      const res = await fetch(`/api/devices/${id}`, {
+        method: "PUT",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({name:newName, ip:newIp})
+      });
+      if (!res.ok) throw new Error("Update failed");
+      toast("Device updated");
+      fetchDevices(); fetchHistory(); updateStats();
+    } catch(e){ console.error(e); toast("Failed to update", "error"); }
+  };
+
+  window.deleteDevice = async (id) => {
+    if (!confirm("Delete device?")) return;
+    try{
+      const res = await fetch(`/api/devices/${id}`, {method:"DELETE"});
+      if (!res.ok) throw new Error("Delete failed");
+      toast("Deleted");
+      fetchDevices(); fetchHistory(); updateStats();
+    } catch(e){ console.error(e); toast("Failed to delete", "error"); }
+  };
+
+  /* ---------- quick check ---------- */
+  const quickBtn = document.getElementById("quickCheckBtn");
+  quickBtn.addEventListener("click", async ()=>{
+    const ip = document.getElementById("quickIp").value.trim();
+    if (!ip) return toast("Enter IP", "error");
+    quickBtn.disabled = true;
+    quickBtn.classList.add("loading");
+    try{
+      const res = await fetch("/api/check", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ip})
+      });
+      if (!res.ok) throw new Error("Check failed");
+      const j = await res.json();
+      renderQuickResult(j.ip, j.status);
+      updateStats();
+    } catch(e){
+      console.error(e); toast("Quick check failed", "error");
+    } finally {
+      quickBtn.disabled = false;
+      quickBtn.classList.remove("loading");
+    }
+  });
+
+  function renderQuickResult(ip, status){
+    const box = document.getElementById("quickResult");
+    box.innerHTML = `<div class="quick-line"><strong>${escapeHtml(ip)}</strong> — <span class="badge ${status.toLowerCase()}">${status}</span></div>`;
+  }
+
+  /* ---------- history ---------- */
+  async function fetchHistory(){
+    try{
+      const res = await fetch("/api/history");
+      if (!res.ok) throw new Error("History error");
+      const rows = await res.json();
+      const box = document.getElementById("historyBox"); box.innerHTML = "";
+      if (!rows.length) { box.innerHTML = '<p class="muted">No checks yet.</p>'; return; }
+      rows.slice(0,15).forEach(r=>{
+        const el = document.createElement("div");
+        el.className = "history-row";
+        el.innerHTML = `<div class="h-left"><div class="h-ip">${escapeHtml(r.ip)}</div><div class="h-meta">${r.name?escapeHtml(r.name)+' • ':''}${r.checked_at}</div></div><div class="h-right"><span class="badge ${r.status.toLowerCase()}">${r.status}</span></div>`;
+        box.appendChild(el);
+      });
+    } catch(e){
+      console.error(e); toast("Failed to load history", "error");
+    }
+  }
+
+  /* ---------- stats & chart ---------- */
+  let chart;
+  async function updateStats(){
+    try{
+      const res = await fetch("/api/stats?limit=40");
+      if (!res.ok) throw new Error("Stats error");
+      const j = await res.json();
+      if (!chart) {
+        const ctx = document.getElementById('liveChart').getContext('2d');
+        chart = new Chart(ctx, {
+          type: 'doughnut',
+          data: { labels: ['Online','Offline'], datasets:[{data:[j.Online, j.Offline], backgroundColor:['#28a745','#dc3545']}] },
+          options: { plugins: { legend: { position: 'bottom' } } }
+        });
+      } else {
+        chart.data.datasets[0].data = [j.Online, j.Offline];
+        chart.update();
+      }
+    } catch(e){
+      console.error(e);
+      // if chart not created, show a small placeholder text
+      const cnv = document.getElementById('liveChart');
+      if (cnv) {
+        const ctx = cnv.getContext('2d');
+        ctx.clearRect(0,0,cnv.width,cnv.height);
+        ctx.font = "14px Arial";
+        ctx.fillStyle = "#ffffff88";
+        ctx.fillText("No data", 10, 20);
+      }
+    }
+  }
+
+  /* ---------- init ---------- */
+  fetchDevices();
+  fetchHistory();
+  updateStats();
+  setInterval(updateStats, 8000);
+  document.getElementById("refreshHistory").addEventListener("click", fetchHistory);
+});
+</script>
+</body>
+</html>

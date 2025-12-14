@@ -1,0 +1,122 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard — Network Monitor</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="bg-gradient"></div>
+  <div class="app">
+    <header class="topbar glass">
+      <div class="brand"><i class="fa-solid fa-network-wired"></i> Network Monitor</div>
+      <div class="top-actions">
+        <span class="muted">Hi, {{ user_name }}</span>
+        <a href="/logout" class="btn small">Logout</a>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="left glass card">
+        <h2>Quick Check</h2>
+        <div class="input-row">
+          <input id="quickIp" placeholder="Enter IP (e.g., 8.8.8.8)">
+          <button class="btn primary animated" id="quickCheckBtn" type="button">Check</button>
+        </div>
+        <div id="quickResult" class="result-box"></div>
+        <hr>
+        <h3>Live Status</h3>
+        <canvas id="liveChart" height="140"></canvas>
+      </section>
+
+      <section class="right">
+        <div class="card glass devices-card">
+          <div class="card-header">
+            <h3>Devices</h3>
+            {% if user_role == 'admin' %}
+            <button id="showAdd" class="btn small">+ Add</button>
+            {% endif %}
+          </div>
+
+          <div id="devicesList" class="devices-list">
+            {% if devices %}
+              {% for d in devices %}
+                <div class="device-row">
+                  <div class="info">
+                    <div class="name">{{ d['name'] or 'Unnamed' }}</div>
+                    <div class="ip">{{ d['ip'] }}</div>
+                  </div>
+                  <div class="actions">
+                    <button class="btn tiny" onclick="pingDevice({{ d['id'] }}, '{{ d['ip'] }}')"><i class="fa-solid fa-bolt"></i></button>
+                    {% if user_role == 'admin' %}
+                      <form style="display:inline" method="post" action="/devices/{{ d['id'] }}/delete">
+                        <button class="btn tiny danger" type="submit"><i class="fa-solid fa-trash"></i></button>
+                      </form>
+                      <button class="btn tiny" onclick="prefillEdit({{ d['id'] }}, '{{ d['name'] }}','{{ d['ip'] }}','{{ d['category'] }}')"><i class="fa-solid fa-pen-to-square"></i></button>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p class="muted">No devices yet.</p>
+            {% endif %}
+          </div>
+
+          <!-- ADD / EDIT form modal (simple inline) -->
+          {% if user_role == 'admin' %}
+          <div id="deviceForm" class="device-form" style="display:none">
+            <form method="post" action="/devices">
+              <input id="d_name" name="name" placeholder="Device name" required>
+              <input id="d_ip" name="ip" placeholder="IP address" required>
+              <select name="category" id="d_cat">
+                <option value="server">Server</option>
+                <option value="router">Router</option>
+                <option value="laptop">Laptop</option>
+                <option value="phone">Phone</option>
+              </select>
+              <input type="hidden" id="edit_id" name="edit_id" value="">
+              <div style="margin-top:10px">
+                <button class="btn primary" type="submit">Save</button>
+                <button id="cancelForm" type="button" class="btn">Cancel</button>
+              </div>
+            </form>
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="card glass history-card">
+          <div class="card-header">
+            <h3>Recent Checks</h3>
+            <button id="refreshHistory" class="btn small">Refresh</button>
+          </div>
+          <div id="historyBox" class="history-box">
+            {% if history %}
+              {% for r in history %}
+                <div class="history-row">
+                  <div class="h-left">
+                    <div class="h-ip">{{ r['ip'] }}</div>
+                    <div class="h-meta">{{ r['checked_at'] }}</div>
+                  </div>
+                  <div class="h-right"><span class="badge {{ r['status']|lower }}">{{ r['status'] }}</span></div>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p class="muted">No checks yet.</p>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer glass">
+      <small>Admin tools: <a href="/users">Manage users</a> (admin only)</small>
+    </footer>
+  </div>
+
+<script src="/static/dashboard.js"></script>
+</body>
+</html>
